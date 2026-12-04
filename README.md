@@ -1,6 +1,4 @@
-# Zumper Property Scraper
-
-Extract comprehensive apartment and rental property listings from Zumper.com with ease. Collect detailed property data including pricing, bedrooms, bathrooms, amenities, ratings, image galleries, and neighborhood information across any US or Canadian city. Perfect for real estate research, rental market analysis, and property data collection.
+Zumper Property Scraper collects apartment and rental listings from Zumper. The dataset can include advertised rent, bedroom and bathroom counts, amenities, and listing photos.
 
 ## Features
 
@@ -220,15 +218,14 @@ Use Zumper's URL filters. For example, `https://www.zumper.com/apartments-for-re
 
 ---
 
+## Related Actors
+
+- [Apartments Scraper API](https://apify.com/shahidirfan/Apartments-Scraper-API) - Collect rental listings from Apartments.com
+- [Redfin Property Scraper](https://apify.com/shahidirfan/Redfin-Property-Scraper) - Collect public property listings from Redfin
+
 ## Support
 
 For issues or feature requests, contact support through the Apify Console.
-
-### Resources
-
-- [Apify Documentation](https://docs.apify.com/)
-- [API Reference](https://docs.apify.com/api/v2)
-- [Scheduling Runs](https://docs.apify.com/schedules)
 
 ---
 
