@@ -4,17 +4,17 @@
   "description": "Zumper Property Scraper – extracts apartment and rental listings from Zumper.com via embedded API data.",
   "type": "module",
   "dependencies": {
-    "apify": "^3.7.2",
+    "apify": "^3.8.0",
     "cheerio": "^1.2.0",
-    "crawlee": "^3.16.0",
-    "got-scraping": "^4.2.1"
+    "crawlee": "^3.18.3",
+    "impit": "^0.14.10"
   },
   "devDependencies": {
-    "@apify/eslint-config": "^2.0.0",
-    "eslint": "^9.29.0",
-    "eslint-config-prettier": "^10.1.5",
-    "prettier": "^3.5.3",
-    "vitest": "^4.1.0"
+    "@apify/eslint-config": "^2.0.6",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "prettier": "^3.10.3",
+    "vitest": "^4.1.12"
   },
   "scripts": {
     "start": "node src/main.js",

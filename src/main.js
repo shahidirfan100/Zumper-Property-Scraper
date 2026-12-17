@@ -1,35 +1,27 @@
-import { readFile } from 'node:fs/promises';
-
 import { Actor, log } from 'apify';
 import { Dataset } from 'crawlee';
-import { gotScraping } from 'got-scraping';
-
-const BROWSER_HEADER_GENERATOR_OPTIONS = {
-    browsers: [
-        { name: 'chrome', minVersion: 120, maxVersion: 137 },
-        { name: 'firefox', minVersion: 120, maxVersion: 139 },
-    ],
-    devices: ['desktop'],
-    operatingSystems: ['windows', 'linux', 'macos'],
-    locales: ['en-US', 'en'],
-};
-
-const BASE_BROWSER_HEADERS = {
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.9',
-    'Cache-Control': 'no-cache',
-    DNT: '1',
-    Origin: 'https://www.zumper.com',
-    Pragma: 'no-cache',
-    Referer: 'https://www.zumper.com/',
-    'Sec-Fetch-Dest': 'document',
-    'Sec-Fetch-Mode': 'navigate',
-    'Sec-Fetch-Site': 'same-origin',
-    'Sec-Fetch-User': '?1',
-    'Upgrade-Insecure-Requests': '1',
-};
+import { Impit } from 'impit';
 
 const PRELOADED_STATE_MARKER = 'window.__PRELOADED_STATE__ = ';
+
+const MAX_FETCH_ATTEMPTS = 3;
+
+const impitClients = new Map();
+
+function getImpitClient(proxyUrl) {
+    const key = proxyUrl || '';
+    if (!impitClients.has(key)) {
+        impitClients.set(key, new Impit({
+            browser: 'chrome',
+            timeout: 30000,
+            ...(proxyUrl && { proxyUrl }),
+        }));
+    }
+    return impitClients.get(key);
+}
+
+// Mirrors the input_schema.json default so omitted-input runs have a documented target.
+const DEFAULT_SEARCH_URL = 'https://www.zumper.com/apartments-for-rent/vancouver-bc';
 
 const AMENITY_MAP = {
     1: 'Cats OK',
@@ -255,23 +247,44 @@ function extractListingsFromState(state) {
 }
 
 async function fetchPageState(url, proxyConfiguration) {
-    const proxyUrl = proxyConfiguration ? await proxyConfiguration.newUrl() : undefined;
     const targetUrl = new URL(url);
-    const response = await gotScraping({
-        url,
-        proxyUrl,
-        headerGeneratorOptions: BROWSER_HEADER_GENERATOR_OPTIONS,
-        headers: {
-            ...BASE_BROWSER_HEADERS,
-            Host: targetUrl.host,
-            Origin: targetUrl.origin,
-            Referer: pageReferer(url),
-        },
-        timeout: { request: 30000 },
-        retry: { limit: 2 },
-    });
+    const headers = {
+        Origin: targetUrl.origin,
+        Referer: pageReferer(url),
+    };
 
-    return extractPreloadedState(response.body);
+    let lastError;
+    for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt++) {
+        try {
+            const sessionId = `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+            const proxyUrl = proxyConfiguration ? await proxyConfiguration.newUrl(sessionId) : undefined;
+            const client = getImpitClient(proxyUrl);
+            const response = await client.fetch(url, { headers });
+            if (!response.ok) {
+                const error = new Error(`HTTP ${response.status} for ${url}`);
+                const retryable = response.status === 429 || response.status === 403 || response.status === 406 || response.status >= 500;
+                error.nonRetryable = !retryable;
+                throw error;
+            }
+
+            const html = await response.text();
+            try {
+                return extractPreloadedState(html);
+            } catch (error) {
+                const title = ((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').trim();
+                throw new Error(`${error.message} (status=${response.status}, title=${title})`);
+            }
+        } catch (error) {
+            lastError = error;
+            if (error.nonRetryable || attempt === MAX_FETCH_ATTEMPTS) break;
+            log.warning(`Fetch attempt ${attempt}/${MAX_FETCH_ATTEMPTS} failed: ${error.message}`);
+            await new Promise((resolve) => {
+                setTimeout(resolve, attempt * 1000);
+            });
+        }
+    }
+
+    throw lastError;
 }
 
 function pageReferer(url) {
@@ -285,33 +298,11 @@ function pageReferer(url) {
     return refererUrl.href;
 }
 
-async function loadFallbackInput() {
-    try {
-        const fallbackInput = await readFile(new URL('../INPUT.json', import.meta.url), 'utf8');
-        return JSON.parse(fallbackInput);
-    } catch (error) {
-        log.warning(`Could not load INPUT.json fallback: ${error.message}`);
-        return {};
-    }
-}
-
-function hasRuntimeInput(input) {
-    return Boolean(input) && Object.keys(input).length > 0;
-}
-
 async function main() {
     await Actor.init();
 
     try {
-        const runtimeInput = (await Actor.getInput()) || {};
-        const fallbackInput = await loadFallbackInput();
-        const input = hasRuntimeInput(runtimeInput)
-            ? { ...fallbackInput, ...runtimeInput }
-            : fallbackInput;
-
-        if (!hasRuntimeInput(runtimeInput) && Object.keys(fallbackInput).length > 0) {
-            log.info('No runtime input provided. Falling back to INPUT.json defaults.');
-        }
+        const input = (await Actor.getInput()) || {};
 
         const {
             url: inputUrl,
@@ -334,9 +325,7 @@ async function main() {
         if (inputUrl) startUrlFinal = inputUrl;
         else if (startUrl) startUrlFinal = startUrl;
         else if (Array.isArray(startUrls) && startUrls.length > 0) startUrlFinal = startUrls[0].url || startUrls[0];
-        else {
-            throw new Error('No URL provided. Please supply a Zumper URL.');
-        }
+        else startUrlFinal = DEFAULT_SEARCH_URL;
 
         if (!startUrlFinal.startsWith('http')) {
             startUrlFinal = `https://www.zumper.com${startUrlFinal.startsWith('/') ? '' : '/'}${startUrlFinal}`;
@@ -404,12 +393,18 @@ async function main() {
         if (lastKnownHasMore && saved < resultsWanted) {
             log.warning('Stopped before reaching the requested result count due to page limits or repeated results.');
         }
-    } finally {
         await Actor.exit();
+    } catch (error) {
+        log.error(`Fatal: ${error.message}`);
+        await Actor.exit({ exitCode: 1 });
     }
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
     log.error(`Fatal: ${error.message}`);
-    process.exit(1);
+    try {
+        await Actor.exit({ exitCode: 1 });
+    } catch {
+        process.exit(1);
+    }
 });
